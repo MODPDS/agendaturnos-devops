@@ -50,12 +50,12 @@ jobs:
         run: |
           docker compose build
           docker image ls agendaturnos
-          docker image inspect agendaturnos:${APP_VERSION} \
+          docker image inspect "agendaturnos:${APP_VERSION}" \
             --format 'Imagen {{index .Config.Labels "org.opencontainers.image.title"}} v{{index .Config.Labels "org.opencontainers.image.version"}} commit {{index .Config.Labels "org.opencontainers.image.revision"}}'
 
       # La misma imagen se entrega a los jobs siguientes (se construye una sola vez)
       - name: Exportar imagen como artefacto
-        run: docker save agendaturnos:${APP_VERSION} | gzip > imagen-agendaturnos.tar.gz
+        run: docker save "agendaturnos:${APP_VERSION}" | gzip > imagen-agendaturnos.tar.gz
 
       - name: Publicar artefacto de la imagen
         uses: actions/upload-artifact@v7
@@ -102,7 +102,9 @@ jobs:
       # Si el contenedor no alcanzó a crearse, se informa sin generar un segundo error.
       - name: Logs del contenedor de prueba
         if: always()
-        run: docker logs agendaturnos-web 2>&1 || echo "Sin logs: el contenedor no llegó a crearse (falló un paso anterior)"
+        run: |
+          docker logs agendaturnos-web 2>&1 \
+            || echo "Sin logs: el contenedor no llegó a crearse (falló un paso anterior)"
 
       - name: Detener contenedor de prueba
         if: always()
@@ -161,7 +163,7 @@ jobs:
       - name: Carga controlada y métricas del contenedor
         run: |
           docker stats --no-stream agendaturnos-web | tee evidencias/stats-inicio.txt
-          for i in $(seq 1 20); do
+          for _ in $(seq 1 20); do
             curl -s -o /dev/null -w "%{http_code} %{time_total}\n" http://localhost:8080/
           done | tee evidencias/respuestas.txt
           docker stats --no-stream agendaturnos-web | tee evidencias/stats-carga.txt
