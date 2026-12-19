@@ -1,0 +1,188 @@
+# =====================================================================================
+# Pipeline CI/CD de AgendaTurnos (portal estático servido con Nginx en Docker).
+# Flujo: build  →  test  →  deploy (simulado y controlado, solo en main).
+# El despliegue ocurre dentro del runner de GitHub (entorno de desarrollo temporal):
+# no se publica nada en servidores externos.
+# =====================================================================================
+name: CI/CD AgendaTurnos
+
+# ---- Disparadores -------------------------------------------------------------------
+on:
+  push:
+    branches: [main]          # integración de un cambio aprobado: build + test + deploy
+  pull_request:
+    branches: [main]          # validación previa al merge: build + test (sin deploy)
+  workflow_dispatch:          # ejecución manual para repetir una medición
+
+# Permisos mínimos del token automático: solo lectura del repositorio
+permissions:
+  contents: read
+
+# Evita dos ejecuciones simultáneas sobre la misma rama; la anterior se cancela
+concurrency:
+  group: agendaturnos-${{ github.ref }}
+  cancel-in-progress: true
+
+# Variables comunes a todos los jobs (versión y commit quedan en /verificacion.html)
+env:
+  APP_VERSION: "1.0.0"
+  GIT_SHA: ${{ github.sha }}
+
+jobs:
+  # -----------------------------------------------------------------------------------
+  # JOB 1 - BUILD: valida la definición de infraestructura y construye la imagen una vez
+  # -----------------------------------------------------------------------------------
+  build:
+    name: Build - imagen Docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
+
+      # docker compose config detecta errores de sintaxis o variables sin resolver
+      - name: Validar compose.yaml
+        run: |
+          docker compose config --quiet
+          echo "compose.yaml válido. Servicios: $(docker compose config --services)"
+
+      # Construye la imagen con la versión y el commit como argumentos de build
+      - name: Construir imagen agendaturnos
+        run: |
+          docker compose build
+          docker image ls agendaturnos
+          docker image inspect agendaturnos:${APP_VERSION} \
+            --format 'Imagen {{index .Config.Labels "org.opencontainers.image.title"}} v{{index .Config.Labels "org.opencontainers.image.version"}} commit {{index .Config.Labels "org.opencontainers.image.revision"}}'
+
+      # La misma imagen se entrega a los jobs siguientes (se construye una sola vez)
+      - name: Exportar imagen como artefacto
+        run: docker save agendaturnos:${APP_VERSION} | gzip > imagen-agendaturnos.tar.gz
+
+      - name: Publicar artefacto de la imagen
+        uses: actions/upload-artifact@v7
+        with:
+          name: imagen-agendaturnos
+          path: imagen-agendaturnos.tar.gz
+          retention-days: 3
+
+  # -----------------------------------------------------------------------------------
+  # JOB 2 - TEST: comprobaciones de contenido y pruebas HTTP sobre la imagen construida
+  # Condición: needs: build  →  si el build falla, las pruebas no se ejecutan.
+  # -----------------------------------------------------------------------------------
+  test:
+    name: Test - contenido y verificacion.html
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
+
+      # Archivos obligatorios, secciones, recursos referenciados (evita 404) y credenciales
+      - name: Comprobaciones estáticas del contenido
+        run: bash tests/verificar_contenido.sh site
+
+      - name: Descargar imagen construida en el job build
+        uses: actions/download-artifact@v8
+        with:
+          name: imagen-agendaturnos
+
+      - name: Cargar imagen en Docker
+        run: gunzip -c imagen-agendaturnos.tar.gz | docker load
+
+      # --no-build usa la imagen recibida; --wait espera el estado healthy (máx. 60 s)
+      - name: Levantar contenedor de prueba
+        run: |
+          docker compose up -d --no-build --wait --wait-timeout 60
+          docker compose ps
+
+      # Pruebas HTTP: página principal, recursos, verificacion.html y 404 esperado
+      - name: Probar página principal y ruta verificacion.html
+        run: bash tests/verificar_servicio.sh http://localhost:8080 "${APP_VERSION}"
+
+      # if: always() → los logs quedan disponibles aunque una prueba falle
+      - name: Logs del contenedor de prueba
+        if: always()
+        run: docker logs agendaturnos-web
+
+      - name: Detener contenedor de prueba
+        if: always()
+        run: docker compose down --volumes
+
+  # -----------------------------------------------------------------------------------
+  # JOB 3 - DEPLOY: despliegue simulado y controlado en el entorno de desarrollo
+  # Condiciones: needs: test (solo si las pruebas pasan) e if: solo en push a main
+  # o ejecución manual desde main. En un pull request este job queda omitido (skipped).
+  # -----------------------------------------------------------------------------------
+  deploy:
+    name: Deploy - entorno de desarrollo simulado
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
+
+      - name: Descargar imagen aprobada en test
+        uses: actions/download-artifact@v8
+        with:
+          name: imagen-agendaturnos
+
+      - name: Cargar imagen en Docker
+        run: |
+          gunzip -c imagen-agendaturnos.tar.gz | docker load
+          mkdir -p evidencias
+
+      # Despliegue: Docker Compose levanta el servicio y espera el healthcheck
+      - name: Desplegar servicio con Docker Compose
+        run: docker compose up -d --no-build --wait --wait-timeout 60
+
+      - name: Comprobar estado del servicio
+        run: |
+          docker compose ps | tee evidencias/compose-ps.txt
+          estado=$(docker inspect -f '{{.State.Health.Status}}' agendaturnos-web)
+          echo "Estado de salud: $estado"
+          [ "$estado" = "healthy" ]
+
+      # Verificación con reintentos limitados: si no responde en 10 intentos, el job falla
+      - name: Consultar http://localhost:8080/verificacion.html
+        run: |
+          for intento in $(seq 1 10); do
+            if curl --fail --silent http://localhost:8080/verificacion.html -o evidencias/verificacion.html; then
+              echo "Respuesta obtenida en el intento $intento"
+              grep -E "Estado|Versión|Commit" evidencias/verificacion.html
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "La ruta de verificación no respondió"; exit 1
+
+      # Carga controlada (20 solicitudes) y métricas antes y después, como evidencia
+      - name: Carga controlada y métricas del contenedor
+        run: |
+          docker stats --no-stream agendaturnos-web | tee evidencias/stats-inicio.txt
+          for i in $(seq 1 20); do
+            curl -s -o /dev/null -w "%{http_code} %{time_total}\n" http://localhost:8080/
+          done | tee evidencias/respuestas.txt
+          docker stats --no-stream agendaturnos-web | tee evidencias/stats-carga.txt
+          # Criterio de aceptación: las 20 respuestas deben ser 200
+          [ "$(grep -c '^200 ' evidencias/respuestas.txt)" -eq 20 ] && echo "20/20 respuestas HTTP 200"
+
+      - name: Capturar logs del despliegue
+        if: always()
+        run: docker logs agendaturnos-web 2>&1 | tee evidencias/logs.txt
+
+      - name: Publicar evidencias del despliegue
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidencias-deploy-${{ github.run_number }}
+          path: evidencias/
+          retention-days: 14
+
+      # Salida segura: se eliminan contenedor y red tanto si el deploy funciona como si falla
+      - name: Finalizar y limpiar el entorno
+        if: always()
+        run: |
+          docker compose down --volumes
+          docker compose ps -a
+          echo "Entorno de desarrollo simulado eliminado"
