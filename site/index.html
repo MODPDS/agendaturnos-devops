@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgendaTurnos | Portal de horas médicas</title>
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+  <header class="cabecera">
+    <div class="contenedor">
+      <h1>AgendaTurnos</h1>
+      <p>Red de centros de atención ambulatoria · Información y solicitud de horas médicas</p>
+    </div>
+  </header>
+
+  <main class="contenedor">
+    <!-- Estado general del servicio: se consulta la ruta de verificación -->
+    <section id="estado" class="tarjeta estado">
+      <h2>Estado general del servicio</h2>
+      <p id="estado-texto">Comprobando el servicio…</p>
+      <p class="nota">Ruta de verificación: <a href="verificacion.html">/verificacion.html</a></p>
+    </section>
+
+    <!-- Especialidades disponibles -->
+    <section id="especialidades" class="tarjeta">
+      <h2>Especialidades</h2>
+      <ul id="lista-especialidades" class="especialidades"></ul>
+    </section>
+
+    <!-- Horarios disponibles simulados -->
+    <section id="horarios" class="tarjeta">
+      <h2>Horarios disponibles</h2>
+      <p class="nota">Datos simulados con fines de demostración. Filtra por especialidad:</p>
+      <select id="filtro-especialidad" aria-label="Filtrar horarios por especialidad">
+        <option value="">Todas las especialidades</option>
+      </select>
+      <table>
+        <thead>
+          <tr><th>Especialidad</th><th>Día</th><th>Hora</th><th>Profesional</th><th>Centro</th></tr>
+        </thead>
+        <tbody id="tabla-horarios"></tbody>
+      </table>
+    </section>
+
+    <!-- Formulario NO funcional de solicitud de hora (no envía datos) -->
+    <section id="solicitud" class="tarjeta">
+      <h2>Solicitud de hora</h2>
+      <p class="nota">Formulario de demostración: no envía ni almacena información.</p>
+      <form id="form-solicitud">
+        <label>Nombre<input type="text" name="nombre" placeholder="Nombre y apellido"></label>
+        <label>Especialidad<select id="form-especialidad" name="especialidad"></select></label>
+        <label>Fecha preferida<input type="date" name="fecha"></label>
+        <label>Jornada
+          <select name="jornada"><option>Mañana</option><option>Tarde</option></select>
+        </label>
+        <button type="submit">Solicitar hora</button>
+      </form>
+      <p id="form-mensaje" class="mensaje" hidden></p>
+    </section>
+  </main>
+
+  <footer class="contenedor pie">
+    AgendaTurnos · Proyecto académico DevOps (IACC) · Servido con Nginx en Docker
+  </footer>
+  <script src="js/datos.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
