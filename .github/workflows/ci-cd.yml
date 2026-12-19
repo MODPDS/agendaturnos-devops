@@ -98,10 +98,11 @@ jobs:
       - name: Probar página principal y ruta verificacion.html
         run: bash tests/verificar_servicio.sh http://localhost:8080 "${APP_VERSION}"
 
-      # if: always() → los logs quedan disponibles aunque una prueba falle
+      # if: always() → los logs quedan disponibles aunque una prueba falle.
+      # Si el contenedor no alcanzó a crearse, se informa sin generar un segundo error.
       - name: Logs del contenedor de prueba
         if: always()
-        run: docker logs agendaturnos-web
+        run: docker logs agendaturnos-web 2>&1 || echo "Sin logs: el contenedor no llegó a crearse (falló un paso anterior)"
 
       - name: Detener contenedor de prueba
         if: always()
@@ -169,7 +170,10 @@ jobs:
 
       - name: Capturar logs del despliegue
         if: always()
-        run: docker logs agendaturnos-web 2>&1 | tee evidencias/logs.txt
+        run: |
+          docker logs agendaturnos-web > evidencias/logs.txt 2>&1 \
+            || echo "Sin logs: el contenedor no llegó a crearse" > evidencias/logs.txt
+          cat evidencias/logs.txt
 
       - name: Publicar evidencias del despliegue
         if: always()
