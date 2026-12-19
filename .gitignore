@@ -1,0 +1,10 @@
+# Credenciales y variables locales (nunca se versionan)
+.env
+*.pem
+*.key
+# Archivos temporales y de evidencias generadas en ejecución
+*.tar
+*.tar.gz
+evidencias/ci/
+.vscode/
+.DS_Store
